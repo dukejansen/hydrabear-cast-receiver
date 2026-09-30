@@ -90,13 +90,13 @@
     <div id="times"><span id="cur">0:00</span><span id="dur">0:00</span></div>
     <div id="ctrls">
       <button id="prev" title="Previous"><svg viewBox="0 0 24 24"><path d="M7 6h2.2v12H7zM20 6v12L9.5 12z"/></svg></button>
-      <button id="back" class="seek" title="Back 30s">&minus;30</button>
+      <button id="back" class="seek" title="Back 10s">&minus;10</button>
       <button id="pp" title="Play/Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
-      <button id="fwd" class="seek" title="Forward 30s">+30</button>
+      <button id="fwd" class="seek" title="Forward 10s">+10</button>
       <button id="next" title="Next"><svg viewBox="0 0 24 24"><path d="M14.8 6H17v12h-2.2zM4 6l10.5 6L4 18z"/></svg></button>
     </div>
   </div>
-  <div id="ver">v10-dev</div>
+  <div id="ver">v11-dev</div>
   <script>
     const NAME = "HydraBear";
     const ctx = cast.framework.CastReceiverContext.getInstance();
@@ -177,8 +177,8 @@
 
     const curTime = () => { try { return pm.getCurrentTimeSec(); } catch (e) { return 0; } };
     $("pp").onclick = () => { try { (pm.getPlayerState() === cast.framework.messages.PlayerState.PAUSED) ? pm.play() : pm.pause(); } catch (e) {} };
-    $("back").onclick = () => { try { pm.seek(Math.max(0, curTime() - 30)); } catch (e) {} };
-    $("fwd").onclick = () => { try { pm.seek(curTime() + 30); } catch (e) {} };
+    $("back").onclick = () => { try { pm.seek(Math.max(0, curTime() - 10)); } catch (e) {} };
+    $("fwd").onclick = () => { try { pm.seek(curTime() + 10); } catch (e) {} };
     const jump = (n) => {
       try {
         const qm = pm.getQueueManager();
