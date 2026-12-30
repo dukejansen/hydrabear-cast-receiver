@@ -13,6 +13,9 @@
   no rotation, no control overlay (always-visible controls, by design). Adds a NOW
   PLAYING eyebrow + author line. SVG control icons (no emoji/glyph fonts).
 
+  v12: BROADCAST -- HydraBear sends a short recorded clip over its own channel and it plays here, over whatever
+  this player is playing (see the BROADCAST block in the script).
+
   DEPLOY: upload + Pages build (green check) + POWER-CYCLE the device to bust caches.
   Version badge (bottom-right) confirms the build.
 ============================================================================= -->
@@ -68,6 +71,16 @@
   #ctrls #pp svg { width: 5.4vh; height: 5.4vh; }
 
   #ver { position: fixed; right: 1.4vw; bottom: 1vh; z-index: 2147483001; font: 600 1.3vh system-ui; color: #5aa987; opacity: .55; }
+
+  /* Broadcast: full screen over everything while a clip plays */
+  #bc { position: fixed; inset: 0; z-index: 2147483002; display: none; flex-direction: column; align-items: center;
+    justify-content: center; gap: 3vh; background: radial-gradient(circle at 50% 42%, #1b3326 0%, #0f1512 70%); }
+  #bc .ring { width: 30vh; height: 30vh; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    background: #2c8f59; box-shadow: 0 0 0 0 rgba(95,224,160,.55); animation: bcpulse 1.6s ease-out infinite; }
+  #bc .ring svg { width: 15vh; height: 15vh; }
+  #bclbl { font: 800 7vh system-ui; color: #e6e6e6; }
+  #bcfrom { font: 600 4.4vh system-ui; color: #7fe08a; min-height: 4.4vh; }
+  @keyframes bcpulse { 0% { box-shadow: 0 0 0 0 rgba(95,224,160,.55); } 100% { box-shadow: 0 0 0 7vh rgba(95,224,160,0); } }
 </style>
 </head>
 <body>
@@ -96,7 +109,12 @@
       <button id="next" title="Next"><svg viewBox="0 0 24 24"><path d="M14.8 6H17v12h-2.2zM4 6l10.5 6L4 18z"/></svg></button>
     </div>
   </div>
-  <div id="ver">v11-dev</div>
+  <div id="bc">
+    <div class="ring"><svg viewBox="0 0 24 24" fill="none" stroke="#06120b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 11a7 7 0 0 1-14 0M12 18v4"/></svg></div>
+    <div id="bclbl">Broadcast</div>
+    <div id="bcfrom"></div>
+  </div>
+  <div id="ver">v12-dev</div>
   <script>
     const NAME = "HydraBear";
     const ctx = cast.framework.CastReceiverContext.getInstance();
@@ -193,7 +211,90 @@
     $("prev").onclick = () => jump(-1);
     $("next").onclick = () => jump(1);
 
-    ctx.start(new cast.framework.CastReceiverOptions());
+    // ---- BROADCAST (v12) ----------------------------------------------------------------------------------------
+    // HydraBear sends a short recorded clip over its own channel, in pieces: the device fetches nothing, and the clip
+    // lives only in memory here, dropped as soon as it has played. It plays OVER this player: a book that is playing
+    // pauses, a short chime, the clip, then the book carries on. Launched just for the clip -> closes after
+    // (after:"close"); HydraBear puts back whatever else was playing itself (after:"stay").
+    //   from HydraBear: {type:"CLIP_BEGIN", id, kind:"audio", mime, bytes, parts, from, chime, after}
+    //                   {type:"CLIP_PART", id, n, data}            n = 0..parts-1, data = base64
+    //   back to it:     {type:"CLIP_READY", id, ms} -> "CLIP_PLAYING" -> "CLIP_DONE", or {type:"CLIP_ERROR", id, reason}
+    // kind "video" is reserved for later (a <video> in the same overlay); only audio plays today.
+    const BC_NS = "urn:x-cast:com.hydrabear.broadcast";
+    let bc = null, bcTimer = 0;
+    const bcSay = (sender, m) => { try { ctx.sendCustomMessage(BC_NS, sender, m); } catch (e) {} };
+    const b64bytes = (s) => { const bin = atob(s || ""); const u = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+    function chime() {
+      return new Promise((res) => {
+        try {
+          const ac = new (window.AudioContext || window.webkitAudioContext)();
+          const t = ac.currentTime + 0.05;
+          [[660, 0], [990, 0.22]].forEach(([f, d]) => {
+            const o = ac.createOscillator(), g = ac.createGain();
+            o.type = "sine"; o.frequency.value = f;
+            g.gain.setValueAtTime(0.0001, t + d);
+            g.gain.exponentialRampToValueAtTime(0.35, t + d + 0.03);
+            g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.45);
+            o.connect(g); g.connect(ac.destination); o.start(t + d); o.stop(t + d + 0.5);
+          });
+          setTimeout(() => { try { ac.close(); } catch (e) {} res(); }, 900);
+        } catch (e) { res(); }
+      });
+    }
+    async function bcPlay(c) {
+      const url = URL.createObjectURL(new Blob(c.parts, { type: c.mime }));
+      c.parts = null;
+      let resume = false, done = false;
+      try { resume = pm.getPlayerState() === cast.framework.messages.PlayerState.PLAYING; if (resume) pm.pause(); } catch (e) {}
+      $("bcfrom").textContent = c.from ? "from " + c.from : "";
+      $("bc").style.display = "flex";
+      const finish = (err) => {
+        if (done) return; done = true;
+        try { URL.revokeObjectURL(url); } catch (e) {}
+        $("bc").style.display = "none";
+        bcSay(c.sender, err ? { type: "CLIP_ERROR", id: c.id, reason: err } : { type: "CLIP_DONE", id: c.id });
+        if (resume) { try { pm.play(); } catch (e) {} }
+        else if (c.after === "close") { setTimeout(() => { try { ctx.stop(); } catch (e) {} }, 500); }
+      };
+      if (c.chime) await chime();
+      const a = new Audio();
+      a.onended = () => finish("");
+      a.onerror = () => finish("this device could not play it (" + c.mime + ", error " + (a.error ? a.error.code : "?") + ")");
+      a.src = url;
+      try { await a.play(); bcSay(c.sender, { type: "CLIP_PLAYING", id: c.id }); }
+      catch (e) { finish("this device would not start it: " + e); }
+    }
+    ctx.addCustomMessageListener(BC_NS, (ev) => {
+      const m = ev.data || {}, sender = ev.senderId;
+      if (m.type === "CLIP_BEGIN") {
+        const n = Math.max(0, Math.min(400, m.parts | 0));
+        bc = { id: m.id, mime: m.mime || "audio/webm", parts: new Array(n), got: 0, from: m.from || "",
+          chime: m.chime !== false, after: m.after || "close", sender, t0: Date.now() };
+        clearTimeout(bcTimer);
+        bcTimer = setTimeout(() => {
+          if (bc && bc.got < bc.parts.length) {
+            bcSay(bc.sender, { type: "CLIP_ERROR", id: bc.id, reason: "only " + bc.got + " of " + bc.parts.length + " pieces arrived" });
+            bc = null;
+          }
+        }, 20000);
+        return;
+      }
+      if (m.type === "CLIP_PART" && bc && m.id === bc.id && m.n >= 0 && m.n < bc.parts.length && !bc.parts[m.n]) {
+        bc.parts[m.n] = b64bytes(m.data);
+        bc.got++;
+        if (bc.got === bc.parts.length) {
+          clearTimeout(bcTimer);
+          const c = bc; bc = null;
+          bcSay(c.sender, { type: "CLIP_READY", id: c.id, ms: Date.now() - c.t0 });
+          bcPlay(c);
+        }
+      }
+    });
+
+    const opts = new cast.framework.CastReceiverOptions();
+    opts.customNamespaces = { [BC_NS]: cast.framework.system.MessageType.JSON };
+    ctx.start(opts);
   </script>
 </body>
 </html>
