@@ -210,12 +210,6 @@
     const spareTried = new Set();  // song keys already given their spare
     let spareNow = null;           // the one just switched: {itemId, url, at}
     function curItem() { try { const qm = pm.getQueueManager(); return (qm.getItems() || [])[qm.getCurrentItemIndex()] || null; } catch (e) { return null; } }
-    // TEMP diagnostic: which player events fire around a failed song
-    pm.addEventListener(cast.framework.events.EventType.ALL, (ev) => {
-      const t = String(ev && ev.type || "");
-      if (/ERROR|FAIL|ENDED|FINISH|ABORT|PRELOAD/i.test(t)) { const it = curItem();
-        vzSay({ type: "PLAYER_EVENT", v: $("ver").textContent, t, at: it ? it.itemId : -1, why: String(ev.endedReason || ev.detailedErrorCode || ev.reason || "") }); }
-    });
     // Each error is reported to the senders on our channel: {type:"SONG_ERROR", key, did, why}.
     pm.addEventListener(cast.framework.events.EventType.ERROR, (ev) => {
       const tell = (did, key, why) => vzSay({ type: "SONG_ERROR", v: $("ver").textContent, did, key: key || "",
