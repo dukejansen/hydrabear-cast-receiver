@@ -4,8 +4,6 @@
 //   env       WebGL2 / WebGL1, the GPU's name, screen size, cores, memory, Web Audio, captureStream
 //   media     whether Web Audio can hear a media element (createMediaElementSource and captureStream)
 //   2d        a canvas scene like the app's 2D visualizers (gradients, glow, additive blend, 64 bands)
-//   3d        a three.js scene set up like the Dance Floor (same renderer settings: antialias, soft shadows, ACES,
-//             fog; a skinned character; three spot lights; a lit tile floor)
 //   milkdrop  real MilkDrop presets through Butterchurn -- the same vendored library and preset pack the app uses,
 //             at full size and at half size
 // Everything is silent (the test sound goes to a zero-gain node). Each result goes back as it finishes:
@@ -169,64 +167,6 @@ window.hbVizProbe = (window.hbProbe = window.hbProbe || {}).viz = async function
       for (let i = 0; i < 64; i++) { const h = s[i] * H * 0.35; g.fillStyle = "hsl(" + (150 + i * 2) + ",70%,55%)"; g.fillRect(i * bw + 1, H - h, bw - 2, h); }
     });
     c.remove();
-  }
-
-  // ---- 3d (three.js, Dance Floor settings) ----
-  {
-    let T = null, GLTFLoader = null;
-    const tl = performance.now();
-    try {
-      T = await import(base + "vendor/three-0.160.0/three.module.min.js");
-      GLTFLoader = (await import(base + "vendor/three-0.160.0/GLTFLoader.js")).GLTFLoader;
-    } catch (e) { step("3d", { error: "three.js didn't load: " + errText(e) }); T = null; }
-    if (T) {
-      const loadMs = Math.round(performance.now() - tl);
-      const c = newCanvas(); let r = null;
-      try {
-        r = new T.WebGLRenderer({ canvas: c, antialias: true });
-        r.outputColorSpace = T.SRGBColorSpace; r.toneMapping = T.ACESFilmicToneMapping; r.toneMappingExposure = 1.15;
-        r.shadowMap.enabled = true; r.shadowMap.type = T.PCFSoftShadowMap; r.setPixelRatio(1); r.setSize(W, H, false);
-        const scene = new T.Scene(); scene.background = new T.Color(0x04060a); scene.fog = new T.Fog(0x04060a, 7, 18);
-        const cam = new T.PerspectiveCamera(34, W / H, 0.1, 60); cam.position.set(0, 1.6, 6); cam.lookAt(0, 1, 0);
-        scene.add(new T.HemisphereLight(0x8899ff, 0x220022, 0.6));
-        const spots = [0x7fe08a, 0x66aaff, 0xcc66ff].map((col, i) => {
-          const sp = new T.SpotLight(col, 60, 20, 0.5, 0.4); sp.position.set((i - 1) * 3, 5, 3); sp.castShadow = true;
-          sp.shadow.mapSize.set(1024, 1024); scene.add(sp); scene.add(sp.target); return sp;
-        });
-        const floor = new T.Mesh(new T.PlaneGeometry(30, 30), new T.MeshStandardMaterial({ color: 0x223344, roughness: 0.35, metalness: 0.2 }));
-        floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
-        const tiles = [];
-        for (let x = -4; x <= 4; x++) for (let z = -3; z <= 1; z++) {
-          const t = new T.Mesh(new T.BoxGeometry(0.9, 0.05, 0.9), new T.MeshStandardMaterial({ color: 0x111111 }));
-          t.position.set(x, 0.03, z); t.receiveShadow = true; scene.add(t); tiles.push(t);
-        }
-        let who = "stand-in", mixer = null;
-        try { // the same stand-in dancer the app uses
-          const gl = await new GLTFLoader().loadAsync("https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/models/gltf/Xbot.glb");
-          let bones = 0; gl.scene.traverse((o) => { if (o.isMesh) o.castShadow = true; if (o.isBone) bones++; });
-          scene.add(gl.scene); who = "Xbot, skinned, " + bones + " bones";
-          if (gl.animations && gl.animations.length) {
-            mixer = new T.AnimationMixer(gl.scene);
-            const clip = gl.animations.find((a) => /run|walk/i.test(a.name)) || gl.animations[0];
-            mixer.clipAction(clip).play(); who += ", moving (" + clip.name + ")";
-          }
-        } catch (e) {
-          const ch = new T.Mesh(new T.CapsuleGeometry(0.35, 1.1, 8, 16), new T.MeshStandardMaterial({ color: 0x7fe08a }));
-          ch.position.y = 0.9; ch.castShadow = true; scene.add(ch); who = "capsule (the dancer didn't load: " + errText(e) + ")";
-        }
-        let lastT = 0;
-        await runFor("3d", (t) => {
-          const s = bands(), dt = lastT ? (t - lastT) / 1000 : 0; lastT = t;
-          if (mixer) mixer.update(dt);
-          tiles.forEach((m, i) => { m.material.emissive.setHSL(((i * 7 + t / 40) % 360) / 360, 0.8, s[i % 64] * 0.5); });
-          spots.forEach((sp, i) => { sp.target.position.set(Math.sin(t / 900 + i * 2) * 2, 0, Math.cos(t / 1100 + i) * 1.5); });
-          cam.position.x = Math.sin(t / 4000) * 1.5; cam.lookAt(0, 1, 0);
-          r.render(scene, cam);
-        }, { scene: who, libLoadMs: loadMs });
-      } catch (e) { step("3d", { error: errText(e) }); }
-      try { if (r) { r.dispose(); r.forceContextLoss(); } } catch (e) {}
-      c.remove();
-    }
   }
 
   // ---- milkdrop (Butterchurn: needs WebGL2) ----
