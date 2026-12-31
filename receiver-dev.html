@@ -25,6 +25,7 @@
   v16: MUSIC -- a song (customData.hbKind:"music", pos/of) gets square art, song title, artist, album, "Track N of M"
   (the music trial, dev/MusicTrial.java); books keep their layout.
 
+  v18: a tap on the full-screen visualizer shows the card for 10 s; a tap on the art square goes back.
   v17: STARS (tap to rate the song: RATE -> HydraBear saves it as the listener -> RATED) and the VISUALIZER: the
   app's own 2D visualizers (viz2d.js, generated) in the art square or full screen, drawn from a sound timeline
   HydraBear makes per song (VIZ_MODE / VIZ_BEGIN / VIZ_PART; VIZ_NEED asks for one). Never anything dance/DJ here.
@@ -85,6 +86,7 @@
   #vzinfo { display: none; position: fixed; left: 4vw; bottom: 4vh; z-index: 2147483001; max-width: 80vw;
     font: 700 4vh system-ui; color: #e6e6e6; text-shadow: 0 2px 10px #000; }
   #vzinfo small { display: block; font: 600 3vh system-ui; color: #cfe; margin-top: .6vh; }
+  #vzinfo em { display: block; font: 600 2.2vh system-ui; font-style: normal; color: #8fa39a; margin-top: 1.2vh; opacity: .8; }
   body.vzfull #vzinfo { display: block; }
 
   /* Stars (v17): rate the playing song */
@@ -152,8 +154,8 @@
     <div id="bclbl">Broadcast</div>
     <div id="bcfrom"></div>
   </div>
-  <div id="vzinfo"><span id="vzt"></span><small id="vza"></small></div>
-  <div id="ver">v17</div>
+  <div id="vzinfo"><span id="vzt"></span><small id="vza"></small><em>Tap for controls</em></div>
+  <div id="ver">v18</div>
   <script>
     const NAME = "HydraBear";
     const ctx = cast.framework.CastReceiverContext.getInstance();
@@ -323,7 +325,7 @@
     //                   {type:"VIZ_BEGIN", id, key, fps, bands, frames, parts}  {type:"VIZ_PART", id, n, data}
     //   back to it:     {type:"VIZ_NEED", keys:[...]} -- the playing song and the next, while they have no timeline
     //                   {type:"VIZ_READY", key, ms}
-    const vz = { mode: "off", full: false, lag: 0, lib: null, loading: false, tl: new Map(), inbox: null, raf: 0,
+    const vz = { peekUntil: 0, peekTimer: 0, mode: "off", full: false, lag: 0, lib: null, loading: false, tl: new Map(), inbox: null, raf: 0,
       st: {}, sig: null, lastT: 0, artUrl: "", art: null, artBg: null, pal: null, asked: new Set() };
     function vzSay(m) { try { ctx.sendCustomMessage(BC_NS, undefined, m); } catch (e) {} }
     function vzWant(items, idx) {
@@ -390,10 +392,29 @@
       }
       vz.raf = requestAnimationFrame(vzLoop);
     }
+    // v18: a tap on the full-screen visualizer brings the card back for 10 s (stars, buttons); every tap on the card
+    // restarts the 10 s; a tap on the art square goes back to full screen right away.
+    function vzPeek(ms) {
+      clearTimeout(vz.peekTimer);
+      vz.peekUntil = ms > 0 ? Date.now() + ms : 0;
+      if (ms > 0) vz.peekTimer = setTimeout(() => { vz.peekUntil = 0; vzApply(); }, ms);
+      vzApply();
+    }
+    document.addEventListener("pointerdown", (e) => {
+      if (vz.mode === "off" || !vz.full) return;
+      const peeking = Date.now() < vz.peekUntil;
+      if (!peeking) { e.preventDefault(); e.stopPropagation(); vz.shownAt = Date.now(); vzPeek(10000); return; } // only shows the card
+      if (e.target && e.target.closest && e.target.closest("#coverbox")) { vzPeek(0); return; }
+      vzPeek(10000);
+    }, true);
+    // ...and the click that ends that first tap must not land on whatever button the card puts under the finger
+    document.addEventListener("click", (e) => {
+      if (vz.shownAt && Date.now() - vz.shownAt < 700) { e.preventDefault(); e.stopPropagation(); }
+    }, true);
     function vzApply() {
       const on = vz.mode !== "off" && !!vz.lib;
       document.body.classList.toggle("vz", on);
-      document.body.classList.toggle("vzfull", on && vz.full);
+      document.body.classList.toggle("vzfull", on && vz.full && Date.now() >= vz.peekUntil);
       if (window.hbVizHost) window.hbVizHost.fs = vz.full;
       if (on && vz.art && !vz.pal) { try { vz.pal = vz.lib.npvPalette(vz.art); vz.artBg = vz.lib.npvBlurBg(vz.art); } catch (e) {} }
       if (on && !vz.raf) { vz.lastT = 0; vz.raf = requestAnimationFrame(vzLoop); }
