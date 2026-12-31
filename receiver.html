@@ -28,6 +28,8 @@
   v19: tap the left or right edge of the full-screen visualizer for the previous / next one.
   v20: a start position (customData.startPosition) is honoured on that item's FIRST load only, so Previous or a jump
        back into a song HydraBear started part-way plays it from the top.
+  v21: stars -- a second tap while the first is still saving counts from what shows (tapping the same stars again
+       clears them), and a late answer to the first tap doesn't override the second.
   v18: a tap on the full-screen visualizer shows the card for 10 s; a tap on the art square goes back.
   v17: STARS (tap to rate the song: RATE -> HydraBear saves it as the listener -> RATED) and the VISUALIZER: the
   app's own 2D visualizers (viz2d.js, generated) in the art square or full screen, drawn from a sound timeline
@@ -163,7 +165,7 @@
   </div>
   <div id="vzinfo"><span id="vzt"></span><small id="vza"></small><em>Tap for controls - tap an edge for another visualizer</em></div>
   <div id="vzname"></div>
-  <div id="ver">v20</div>
+  <div id="ver">v21</div>
   <script>
     const NAME = "HydraBear";
     const ctx = cast.framework.CastReceiverContext.getInstance();
@@ -312,7 +314,9 @@
       let old = 0;
       try { const qm = pm.getQueueManager(); const cd = cdOf((qm.getItems() || [])[qm.getCurrentItemIndex()]);
         old = ratings.has(key) ? ratings.get(key) : Number(cd.rating) || 0; } catch (e) {}
-      const rating = old === n * 2 ? 0 : n * 2;
+      let shown = old; // what the stars show now: a rating still being saved counts (old stays the confirmed one)
+      if (pendingRate && pendingRate.key === key) { shown = pendingRate.rating; old = pendingRate.old; }
+      const rating = shown === n * 2 ? 0 : n * 2;
       if (pendingRate) clearTimeout(pendingRate.timer);
       pendingRate = { key, rating, old, timer: setTimeout(() => { if (pendingRate && pendingRate.key === key) { pendingRate = null; drawStars(old, false); } }, 8000) };
       drawStars(rating, true);
@@ -323,11 +327,12 @@
       const key = String(m.key || ""), r = Number(m.rating) || 0;
       if (m.ok) ratings.set(key, r);
       if (pendingRate && pendingRate.key === key) {
+        if (m.ok && r !== pendingRate.rating) { pendingRate.old = r; return; } // an earlier tap's answer: wait for this one
         clearTimeout(pendingRate.timer);
         const shown = m.ok ? r : pendingRate.old;
         pendingRate = null;
         if (curKey() === key) drawStars(shown, false);
-      }
+      } else if (m.ok && curKey() === key) drawStars(r, false);
     }
 
     // ---- VISUALIZER (v17) -----------------------------------------------------------------------------------------
