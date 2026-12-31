@@ -25,6 +25,10 @@
   v16: MUSIC -- a song (customData.hbKind:"music", pos/of) gets square art, song title, artist, album, "Track N of M"
   (the music trial, dev/MusicTrial.java); books keep their layout.
 
+  v17: STARS (tap to rate the song: RATE -> HydraBear saves it as the listener -> RATED) and the VISUALIZER: the
+  app's own 2D visualizers (viz2d.js, generated) in the art square or full screen, drawn from a sound timeline
+  HydraBear makes per song (VIZ_MODE / VIZ_BEGIN / VIZ_PART; VIZ_NEED asks for one). Never anything dance/DJ here.
+
   DEPLOY: bash dev/deploy_receiver.sh "message" (pushes to the public Pages repo + waits until it's live). Every device
   loads this page fresh, so a deploy is LIVE everywhere. Version badge (bottom-right) confirms the build.
 ============================================================================= -->
@@ -73,6 +77,24 @@
   body.music #cover { height: 58vh; aspect-ratio: 1/1; }
   body.music #album { display: block; }
 
+  /* Visualizer (v17): the art square becomes a stage (or, "full", the whole screen) */
+  #coverbox { position: relative; flex: 0 0 auto; }
+  #vz { display: none; position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 14px; background: #000; }
+  body.vz #vz { display: block; }
+  body.vzfull #vz { position: fixed; inset: 0; border-radius: 0; z-index: 2147483001; }
+  #vzinfo { display: none; position: fixed; left: 4vw; bottom: 4vh; z-index: 2147483001; max-width: 80vw;
+    font: 700 4vh system-ui; color: #e6e6e6; text-shadow: 0 2px 10px #000; }
+  #vzinfo small { display: block; font: 600 3vh system-ui; color: #cfe; margin-top: .6vh; }
+  body.vzfull #vzinfo { display: block; }
+
+  /* Stars (v17): rate the playing song */
+  #stars { display: none; align-items: center; gap: .4vh; }
+  body.music #stars { display: inline-flex; }
+  #stars button { background: none; border: 0; padding: .3vh; cursor: pointer; line-height: 0; }
+  #stars svg { width: 4.6vh; height: 4.6vh; fill: #33463c; transition: fill .15s; }
+  #stars .on svg { fill: #7fe08a; }
+  #stars .pend svg { opacity: .55; }
+
   #prog { height: 10px; background: #26332c; border-radius: 5px; overflow: hidden; margin: 1.8vh 0 .9vh; }
   #fill { height: 100%; width: 0; background: linear-gradient(90deg, #2c8f59, #5fe0a0); }
   #times { display: flex; justify-content: space-between; font: 600 2.5vh system-ui; color: #9fb0c4; }
@@ -106,13 +128,13 @@
       <div id="upnext"><div class="un-txt"><div class="un-lbl">Up Next</div><div id="ntitle"></div><div id="nsub"></div></div><img id="nimg" alt=""></div>
     </div>
     <div id="main">
-      <img id="cover" alt="">
+      <div id="coverbox"><img id="cover" alt=""><canvas id="vz"></canvas></div>
       <div id="meta">
         <div id="eyebrow">Now Playing</div>
         <div id="title">Ready</div>
         <div id="author"></div>
         <div id="album"></div>
-        <div id="chaprow" style="display:none;align-items:center;gap:1.6vh;"><span id="chapter"></span><span id="chaptitle"></span></div>
+        <div id="chaprow" style="display:none;align-items:center;gap:1.6vh;"><span id="chapter"></span><span id="chaptitle"></span><span id="stars"><button id="st1" data-n="1" title="1 star"><svg viewBox="0 0 24 24"><path d="M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.6L12 17.5l-5.9 3.2 1.2-6.6-4.8-4.6 6.6-.9z"/></svg></button><button id="st2" data-n="2" title="2 stars"><svg viewBox="0 0 24 24"><path d="M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.6L12 17.5l-5.9 3.2 1.2-6.6-4.8-4.6 6.6-.9z"/></svg></button><button id="st3" data-n="3" title="3 stars"><svg viewBox="0 0 24 24"><path d="M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.6L12 17.5l-5.9 3.2 1.2-6.6-4.8-4.6 6.6-.9z"/></svg></button><button id="st4" data-n="4" title="4 stars"><svg viewBox="0 0 24 24"><path d="M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.6L12 17.5l-5.9 3.2 1.2-6.6-4.8-4.6 6.6-.9z"/></svg></button><button id="st5" data-n="5" title="5 stars"><svg viewBox="0 0 24 24"><path d="M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.6L12 17.5l-5.9 3.2 1.2-6.6-4.8-4.6 6.6-.9z"/></svg></button></span></div>
       </div>
     </div>
     <div id="prog"><div id="fill"></div></div>
@@ -130,7 +152,8 @@
     <div id="bclbl">Broadcast</div>
     <div id="bcfrom"></div>
   </div>
-  <div id="ver">v16</div>
+  <div id="vzinfo"><span id="vzt"></span><small id="vza"></small></div>
+  <div id="ver">v17</div>
   <script>
     const NAME = "HydraBear";
     const ctx = cast.framework.CastReceiverContext.getInstance();
@@ -177,6 +200,11 @@
       $("chaprow").style.display = "flex";
       $("chapter").textContent = "Track " + pos + " of " + of;
       $("chaptitle").style.display = "none";
+      const key = String(cd.hbKey || "");
+      if (!pendingRate || pendingRate.key !== key) drawStars(ratings.has(key) ? ratings.get(key) : Number(cd.rating) || 0, false);
+      $("vzt").textContent = cur.title || ""; $("vza").textContent = [cur.artist || cur.albumArtist, cur.albumName].filter(Boolean).join("  -  ");
+      vzArt(cimg);
+      vzWant(items, idx);
       const nx = items[idx + 1];
       if (nx) { const nmd = mdOf(nx);
         $("ntitle").textContent = nmd.title || "Next track";
@@ -251,6 +279,159 @@
     $("prev").onclick = () => jump(-1);
     $("next").onclick = () => jump(1);
 
+    // ---- STARS (v17) ----------------------------------------------------------------------------------------------
+    // Rate the playing song. A tap asks HydraBear to save it AS THE LISTENER: {type:"RATE", key, rating 0..10} to
+    // every connected sender; HydraBear answers {type:"RATED", key, rating, ok}. Tapping the stars it already has
+    // clears it. Until an answer, the new stars show faded; no answer in 8 s (nothing connected) puts the old ones back.
+    const ratings = new Map();   // song key -> 0..10, as HydraBear confirmed it
+    let pendingRate = null;      // {key, rating, old, timer}
+    function drawStars(r, pending) {
+      for (let i = 1; i <= 5; i++) $("st" + i).className = (r >= i * 2 ? "on" : "") + (pending ? " pend" : "");
+    }
+    function curKey() {
+      try { const qm = pm.getQueueManager(); return String(cdOf((qm.getItems() || [])[qm.getCurrentItemIndex()]).hbKey || ""); }
+      catch (e) { return ""; }
+    }
+    function rateTap(n) {
+      const key = curKey(); if (!key) return;
+      let old = 0;
+      try { const qm = pm.getQueueManager(); const cd = cdOf((qm.getItems() || [])[qm.getCurrentItemIndex()]);
+        old = ratings.has(key) ? ratings.get(key) : Number(cd.rating) || 0; } catch (e) {}
+      const rating = old === n * 2 ? 0 : n * 2;
+      if (pendingRate) clearTimeout(pendingRate.timer);
+      pendingRate = { key, rating, old, timer: setTimeout(() => { if (pendingRate && pendingRate.key === key) { pendingRate = null; drawStars(old, false); } }, 8000) };
+      drawStars(rating, true);
+      try { ctx.sendCustomMessage(BC_NS, undefined, { type: "RATE", key, rating }); } catch (e) {}
+    }
+    for (let i = 1; i <= 5; i++) $("st" + i).onclick = () => rateTap(i);
+    function rated(m) {
+      const key = String(m.key || ""), r = Number(m.rating) || 0;
+      if (m.ok) ratings.set(key, r);
+      if (pendingRate && pendingRate.key === key) {
+        clearTimeout(pendingRate.timer);
+        const shown = m.ok ? r : pendingRate.old;
+        pendingRate = null;
+        if (curKey() === key) drawStars(shown, false);
+      }
+    }
+
+    // ---- VISUALIZER (v17) -----------------------------------------------------------------------------------------
+    // The web app's OWN 2D visualizers (viz2d.js, generated from the app by dev/build_receiver_viz.js), drawn in the
+    // art square -- or the whole screen -- from a SOUND TIMELINE HydraBear makes for each song (this display can't
+    // hear its own media): 64 bands, fps frames a second, byte per band, sent in pieces like a broadcast clip.
+    //   from HydraBear: {type:"VIZ_MODE", mode:"off"|"<visualizer id>", full, lag}   lag: seconds to read ahead
+    //                   {type:"VIZ_BEGIN", id, key, fps, bands, frames, parts}  {type:"VIZ_PART", id, n, data}
+    //   back to it:     {type:"VIZ_NEED", keys:[...]} -- the playing song and the next, while they have no timeline
+    //                   {type:"VIZ_READY", key, ms}
+    const vz = { mode: "off", full: false, lag: 0, lib: null, loading: false, tl: new Map(), inbox: null, raf: 0,
+      st: {}, sig: null, lastT: 0, artUrl: "", art: null, artBg: null, pal: null, asked: new Set() };
+    function vzSay(m) { try { ctx.sendCustomMessage(BC_NS, undefined, m); } catch (e) {} }
+    function vzWant(items, idx) {
+      if (vz.mode === "off") return;
+      const keys = [items[idx], items[idx + 1]].map((it) => String(cdOf(it).hbKey || ""))
+        .filter((k) => k && !vz.tl.has(k) && !vz.asked.has(k));
+      if (!keys.length) return;
+      keys.forEach((k) => vz.asked.add(k));
+      vzSay({ type: "VIZ_NEED", keys });
+    }
+    function vzArt(url) {
+      if (!url || url === vz.artUrl) return;
+      vz.artUrl = url; vz.art = null; vz.artBg = null; vz.pal = null;
+      const load = (cors) => {
+        const im = new Image();
+        if (cors) im.crossOrigin = "anonymous";
+        im.onload = () => {
+          if (vz.artUrl !== url) return;
+          vz.art = im;
+          if (vz.lib) { try { vz.pal = vz.lib.npvPalette(im); vz.artBg = vz.lib.npvBlurBg(im); } catch (e) {} }
+        };
+        im.onerror = () => { if (cors) load(false); };
+        im.src = url;
+      };
+      load(true);
+    }
+    // the app's per-frame signal (npvSignal), fed from the timeline row instead of a live analyser
+    function vzSignal(dt, t, row) {
+      let s = vz.sig;
+      if (!s) { s = vz.sig = { bands: new Float32Array(64), flat: new Uint8Array(1024), level: 0, bass: 0, mid: 0, treble: 0,
+        bassS: 0, beat: false, beatPulse: 0, bAvg: .1, lastBeat: 0, pb: 0 }; s.flat.fill(128); }
+      s.dt = dt; s.t = t; s.beat = false; s.dpr = 1; s.pal = vz.pal || vz.lib.NPV_PAL; s.art = vz.art; s.artBg = vz.artBg;
+      s.freq = null; s.wave = s.flat;
+      if (row) for (let b = 0; b < 64; b++) s.bands[b] = Math.min(1, row[b] / 255 * (.9 + b / 64 * .45));
+      else for (let b = 0; b < 64; b++) s.bands[b] *= .9;
+      const avg = (a, z) => { let x = 0; for (let k = a; k <= z; k++) x += s.bands[k]; return x / (z - a + 1); };
+      s.bass = avg(0, 12); s.mid = avg(13, 40); s.treble = avg(41, 63); s.level = avg(0, 63);
+      s.bassS += (s.bass - s.bassS) * Math.min(1, dt * 10);
+      s.bAvg += (s.bass - s.bAvg) * Math.min(1, dt * 1.5);
+      if (s.bass > s.bAvg * 1.2 + .03 && s.bass - s.pb > .012 && t - s.lastBeat > .24 && s.bass > .18) { s.beat = true; s.lastBeat = t; s.beatPulse = 1; }
+      s.pb = s.bass; s.beatPulse *= Math.exp(-dt * 5);
+      return s;
+    }
+    function vzLoop(ts) {
+      vz.raf = 0;
+      if (vz.mode === "off" || !vz.lib) return;
+      const c = $("vz"), t = ts / 1000, dt = vz.lastT ? Math.max(.001, Math.min(.1, t - vz.lastT)) : 1 / 60;
+      vz.lastT = t;
+      const W = c.clientWidth, H = c.clientHeight;
+      if (W && H) {
+        if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+        const tl = vz.tl.get(curKey());
+        let row = null;
+        if (tl && pm.getPlayerState() === cast.framework.messages.PlayerState.PLAYING) {
+          const f = Math.floor((curTime() + vz.lag) * tl.fps);
+          if (f >= 0 && f < tl.frames) row = tl.data.subarray(f * tl.bands, f * tl.bands + 64);
+        }
+        const s = vzSignal(dt, t, row);
+        const v = vz.lib.NPV_VIZ.find((x) => x.id === vz.mode) || vz.lib.NPV_VIZ[0];
+        const g = c.getContext("2d");
+        g.save();
+        try { v.draw(g, W, H, s, vz.st[v.id] || (vz.st[v.id] = {})); } catch (e) {}
+        g.restore();
+      }
+      vz.raf = requestAnimationFrame(vzLoop);
+    }
+    function vzApply() {
+      const on = vz.mode !== "off" && !!vz.lib;
+      document.body.classList.toggle("vz", on);
+      document.body.classList.toggle("vzfull", on && vz.full);
+      if (window.hbVizHost) window.hbVizHost.fs = vz.full;
+      if (on && vz.art && !vz.pal) { try { vz.pal = vz.lib.npvPalette(vz.art); vz.artBg = vz.lib.npvBlurBg(vz.art); } catch (e) {} }
+      if (on && !vz.raf) { vz.lastT = 0; vz.raf = requestAnimationFrame(vzLoop); }
+      if (on) refreshMeta();
+    }
+    function vzMode(m) {
+      vz.mode = /^[a-z0-9]{2,20}$/.test(m.mode || "") ? m.mode : "off";
+      vz.full = !!m.full;
+      vz.lag = Math.max(-1, Math.min(1, Number(m.lag) || 0));
+      if (vz.mode === "off" || vz.lib) { vzApply(); return; }
+      if (vz.loading) return;
+      vz.loading = true;
+      const s = document.createElement("script");
+      s.src = location.href.split("?")[0].replace(/[^/]*$/, "") + "viz2d.js";
+      s.onload = () => { vz.loading = false; vz.lib = window.hbViz2d || null; vzApply(); };
+      s.onerror = () => { vz.loading = false; };
+      document.head.appendChild(s);
+    }
+    function vzBegin(m) {
+      const n = Math.max(0, Math.min(400, m.parts | 0));
+      vz.inbox = { id: m.id, key: String(m.key || ""), fps: Number(m.fps) || 30, bands: Number(m.bands) || 64,
+        frames: m.frames | 0, parts: new Array(n), got: 0, t0: Date.now() };
+    }
+    function vzPart(m) {
+      const ib = vz.inbox;
+      if (!ib || m.id !== ib.id || m.n < 0 || m.n >= ib.parts.length || ib.parts[m.n]) return;
+      ib.parts[m.n] = b64bytes(m.data);
+      if (++ib.got < ib.parts.length) return;
+      vz.inbox = null;
+      const data = new Uint8Array(ib.frames * ib.bands);
+      let o = 0;
+      for (const p of ib.parts) { data.set(p.subarray(0, Math.min(p.length, data.length - o)), o); o += p.length; }
+      vz.tl.set(ib.key, { fps: ib.fps, bands: ib.bands, frames: ib.frames, data });
+      while (vz.tl.size > 6) vz.tl.delete(vz.tl.keys().next().value);
+      vz.asked.delete(ib.key);
+      vzSay({ type: "VIZ_READY", key: ib.key, ms: Date.now() - ib.t0 });
+    }
+
     // ---- BROADCAST (v12) ----------------------------------------------------------------------------------------
     // HydraBear sends a short recorded clip over its own channel, in pieces: the device fetches nothing, and the clip
     // lives only in memory here, dropped as soon as it has played. It plays OVER this player: a book that is playing
@@ -307,6 +488,10 @@
     }
     ctx.addCustomMessageListener(BC_NS, (ev) => {
       const m = ev.data || {}, sender = ev.senderId;
+      if (m.type === "VIZ_MODE") { vzMode(m); return; }
+      if (m.type === "VIZ_BEGIN") { vzBegin(m); return; }
+      if (m.type === "VIZ_PART") { vzPart(m); return; }
+      if (m.type === "RATED") { rated(m); return; }
       if (m.type === "CLIP_BEGIN") {
         const n = Math.max(0, Math.min(400, m.parts | 0));
         bc = { id: m.id, mime: m.mime || "audio/webm", parts: new Array(n), got: 0, from: m.from || "",
@@ -359,6 +544,7 @@
 
     const opts = new cast.framework.CastReceiverOptions();
     opts.customNamespaces = { [BC_NS]: cast.framework.system.MessageType.JSON };
+    opts.touchScreenOptimizedApp = true; // v17: on a touch display, taps reach OUR buttons and stars (not Google's overlay)
     ctx.start(opts);
   </script>
 </body>
