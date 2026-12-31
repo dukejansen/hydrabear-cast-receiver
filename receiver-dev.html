@@ -30,6 +30,8 @@
        back into a song HydraBear started part-way plays it from the top.
   v21: stars -- a second tap while the first is still saving counts from what shows (tapping the same stars again
        clears them), and a late answer to the first tap doesn't override the second.
+  v22: VIZ_MODE mode "song" = a new visualizer each song (picked here at random; an edge tap picks another for the
+       song). Anything that isn't music (a book) turns the visualizer off.
   v18: a tap on the full-screen visualizer shows the card for 10 s; a tap on the art square goes back.
   v17: STARS (tap to rate the song: RATE -> HydraBear saves it as the listener -> RATED) and the VISUALIZER: the
   app's own 2D visualizers (viz2d.js, generated) in the art square or full screen, drawn from a sound timeline
@@ -165,7 +167,7 @@
   </div>
   <div id="vzinfo"><span id="vzt"></span><small id="vza"></small><em>Tap for controls - tap an edge for another visualizer</em></div>
   <div id="vzname"></div>
-  <div id="ver">v21</div>
+  <div id="ver">v22</div>
   <script>
     const NAME = "HydraBear";
     const ctx = cast.framework.CastReceiverContext.getInstance();
@@ -221,6 +223,9 @@
       if (!pendingRate || pendingRate.key !== key) drawStars(ratings.has(key) ? ratings.get(key) : Number(cd.rating) || 0, false);
       $("vzt").textContent = cur.title || ""; $("vza").textContent = [cur.artist || cur.albumArtist, cur.albumName].filter(Boolean).join("  -  ");
       vzArt(cimg);
+      const newSong = !!key && !!vz.songKey && key !== vz.songKey;
+      if (key) vz.songKey = key; // first: vzApply below redraws the card, which comes back here
+      if (newSong && vz.perSong && vz.lib) { vz.mode = vzPick(); vzName(); vzApply(); }
       vzWant(items, idx);
       const nx = items[idx + 1];
       if (nx) { const nmd = mdOf(nx);
@@ -239,6 +244,7 @@
         const music = cdOf(items[idx]).hbKind === "music";
         document.body.classList.toggle("music", music);
         if (music) { refreshMusic(items, idx); return; }
+        if (vz.mode !== "off") { vz.mode = "off"; vz.perSong = false; vzApply(); } // a book: no visualizer
         const cur = mdOf(items[idx]);
         $("title").textContent = cur.albumName || cur.title || "Playing";
         const au = cur.artist || cur.albumArtist || "";
@@ -344,7 +350,7 @@
     //   back to it:     {type:"VIZ_NEED", keys:[...]} -- the playing song and the next, while they have no timeline
     //                   {type:"VIZ_READY", key, ms}
     const vz = { peekUntil: 0, peekTimer: 0, mode: "off", full: false, lag: 0, lib: null, loading: false, tl: new Map(), inbox: null, raf: 0,
-      st: {}, sig: null, lastT: 0, artUrl: "", art: null, artBg: null, pal: null, asked: new Set() };
+      st: {}, sig: null, lastT: 0, artUrl: "", art: null, artBg: null, pal: null, asked: new Set(), perSong: false, songKey: "" };
     function vzSay(m) { try { ctx.sendCustomMessage(BC_NS, undefined, m); } catch (e) {} }
     function vzWant(items, idx) {
       if (vz.mode === "off") return;
@@ -420,8 +426,21 @@
     }
     // v19: on the full-screen visualizer, the left fifth goes to the previous visualizer and the right fifth to the next
     // (its name shows for a moment; HydraBear hears VIZ_CHOSEN); in the art square, a tap makes it full screen.
+    const vzList = () => vz.lib.NPV_VIZ.filter((v) => v.id !== "scope"); // the oscilloscope needs the waveform, not bands
+    function vzPick() { // v22: a random visualizer, not the one showing
+      const list = vzList(), pool = list.filter((v) => v.id !== vz.mode);
+      return (pool[Math.floor(Math.random() * pool.length)] || list[0]).id;
+    }
+    function vzName() { // its name, for a moment (full screen only)
+      const v = vzList().find((x) => x.id === vz.mode);
+      const n = $("vzname");
+      n.textContent = v ? v.name : "";
+      n.classList.add("show");
+      clearTimeout(vz.nameTimer);
+      vz.nameTimer = setTimeout(() => n.classList.remove("show"), 1600);
+    }
     function vzStep(dir) {
-      const list = vz.lib.NPV_VIZ.filter((v) => v.id !== "scope"); // the oscilloscope needs the waveform, not bands
+      const list = vzList();
       let i = list.findIndex((v) => v.id === vz.mode);
       i = i < 0 ? 0 : (i + dir + list.length) % list.length;
       vz.mode = list[i].id;
@@ -464,7 +483,9 @@
       if (on) refreshMeta();
     }
     function vzMode(m) {
-      vz.mode = /^[a-z0-9]{2,20}$/.test(m.mode || "") ? m.mode : "off";
+      const want = /^[a-z0-9]{2,20}$/.test(m.mode || "") ? m.mode : "off";
+      vz.perSong = want === "song";
+      vz.mode = vz.perSong ? (vz.lib ? vzPick() : "song") : want;
       vz.full = !!m.full;
       vz.lag = Math.max(-1, Math.min(1, Number(m.lag) || 0));
       if (vz.mode === "off" || vz.lib) { vzApply(); return; }
@@ -472,7 +493,7 @@
       vz.loading = true;
       const s = document.createElement("script");
       s.src = location.href.split("?")[0].replace(/[^/]*$/, "") + "viz2d.js";
-      s.onload = () => { vz.loading = false; vz.lib = window.hbViz2d || null; vzApply(); };
+      s.onload = () => { vz.loading = false; vz.lib = window.hbViz2d || null; if (vz.lib && vz.mode === "song") vz.mode = vzPick(); vzApply(); };
       s.onerror = () => { vz.loading = false; };
       document.head.appendChild(s);
     }
