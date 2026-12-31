@@ -4,90 +4,134 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- =============================================================================
-  HydraBear custom Cast receiver (styled web receiver, CAF v3).
+  HydraBear's Cast player (Cast app 1C16DCB1, "HydraBear") -- audiobooks and broadcasts.
 
-  Custom receiver so we get real controls (next/prev/seek), reliable resume, and HB
-  branding the default receiver can't do. Data comes ONLY from the Cast queue for now
-  (no server / custom-message channel yet).
+  Built-in <cast-media-player> is a hidden audio engine; we render our own full-screen
+  card over it. Queue-only data (QueueManager + PlayerData); no server, no keys, no addresses: it plays only what
+  HydraBear sends it. This page is PUBLIC (GitHub Pages) -- never put anything secret in it.
 
-  UI status: keeps CAF's built-in <cast-media-player> (art + working transport +
-  queue nav) and OVERLAYS our HB chrome -> a title bar (logo + name) and an "Up Next"
-  strip fed by the queue via PlayerDataBinder. Next iteration: replace the built-in
-  player UI with a fully-custom HB Now-Playing card (own layout + up-next list + chapters).
+  v13: the one player (was receiver-dev.html; the July backup player that lived at this address is gone).
 
-  DEPLOY: host receiver.html AND icon.svg (same folder) at a PUBLIC HTTPS URL; register
-  a Custom Receiver in the Cast console (points at receiver.html); register your devices;
-  set cast.receiver.appid in HydraBear config. After any change: re-upload + wait for
-  Pages redeploy + POWER-CYCLE the device (it caches the receiver aggressively).
+  v6: Up Next moved into the TOP BAR (logo+name left, Up Next right) -- no bottom strip,
+  no rotation, no control overlay (always-visible controls, by design). Adds a NOW
+  PLAYING eyebrow + author line. SVG control icons (no emoji/glyph fonts).
+
+  v12: BROADCAST -- HydraBear sends a short recorded clip over its own channel and it plays here, over whatever
+  this player is playing (see the BROADCAST block in the script).
+
+  DEPLOY: upload + Pages build (green check) + POWER-CYCLE the device to bust caches.
+  Version badge (bottom-right) confirms the build.
 ============================================================================= -->
 <title>HydraBear</title>
 <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
 <style>
-  /* HydraBear palette (web/index.html): bg #0f1115, text #e6e6e6, GREEN #5a9 / #7fe08a, muted #9fb0c4. */
-  html, body {
-    margin: 0; height: 100%;
-    background: radial-gradient(circle at 50% 38%, #16202b 0%, #0f1115 70%);
-    color: #e6e6e6;
-    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  }
-  cast-media-player {
-    --background-color: #0f1115;
-    --theme-hue: 150;
-    --progress-color: #5aa987;
-    --title-color: #e6e6e6;
-    --subtitle-color: #9fb0c4;
-    --logo-color: #7fe08a;
-    --buffering-color: #7fe08a;
-    --splash-image: url("icon.svg");
-  }
-  /* Our own title bar (logo + name) over the player -- the built-in player has no logo slot. */
-  #hbbar {
-    position: fixed; top: 0; left: 0; right: 0; z-index: 20;
-    display: flex; align-items: center; gap: 12px;
-    padding: 16px 26px; box-sizing: border-box;
-    font: 700 24px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    color: #7fe08a; letter-spacing: .02em;
-    background: linear-gradient(180deg, #0f1115 0%, rgba(15,17,21,.72) 58%, rgba(15,17,21,0) 100%);
-    pointer-events: none;
-  }
-  #hbbar img { width: 36px; height: 36px; flex: 0 0 auto; }
-  /* DEV version badge -- confirms which receiver build actually loaded (bump on every deploy). */
-  #hbver { position: fixed; top: 8px; right: 12px; z-index: 30; font: 600 12px system-ui; color: #5aa987; opacity: .75; pointer-events: none; }
-  /* "Up Next" strip fed by the Cast queue (PlayerData.nextTitle/nextThumbnailUrl). Hidden when no next item. */
-  #hbnext {
-    position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
-    display: none; align-items: center; gap: 14px;
-    padding: 16px 26px; box-sizing: border-box;
-    background: linear-gradient(0deg, #0f1115 0%, rgba(15,17,21,.72) 58%, rgba(15,17,21,0) 100%);
-    pointer-events: none;
-  }
-  #hbnext .lbl { color: #7fe08a; font: 700 13px system-ui; letter-spacing: .14em; text-transform: uppercase; flex: 0 0 auto; }
-  #hbnext img { width: 46px; height: 46px; border-radius: 6px; object-fit: cover; background: #0b0d11; flex: 0 0 auto; }
-  #hbnext .t { font: 600 19px system-ui; color: #e6e6e6; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  html, body { margin: 0; height: 100%; background: #0f1115; color: #e6e6e6;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  cast-media-player { position: fixed; inset: 0; z-index: 0; }
+
+  #card { position: fixed; inset: 0; z-index: 2147483000;
+    background: radial-gradient(circle at 50% 32%, #16241f 0%, #0f1512 72%);
+    display: flex; flex-direction: column; box-sizing: border-box; padding: 0 5vw; }
+
+  /* Top bar: brand left, Up Next right */
+  #bar { display: flex; align-items: center; justify-content: space-between; gap: 3vw; padding: 3vh 0 1vh; }
+  #brand { display: flex; align-items: center; gap: 16px; font: 800 4.7vh system-ui; color: #7fe08a; }
+  #brand img { width: 6vh; height: 6vh; }
+  #upnext { display: none; align-items: center; gap: 18px; max-width: 46vw; }
+  #upnext .un-txt { text-align: right; min-width: 0; }
+  #upnext .un-lbl { color: #7fe08a; font: 800 2.1vh system-ui; letter-spacing: .16em; text-transform: uppercase; }
+  #upnext #ntitle { font: 600 3vh system-ui; color: #cfe; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #upnext #nsub { display: flex; align-items: center; justify-content: flex-end; gap: 1vh; margin-top: .7vh;
+    font: 600 2.2vh system-ui; color: #9fb0c4; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #upnext .unpill { flex: 0 0 auto; font: 700 1.9vh system-ui; color: #0b120d; background: #7fe08a;
+    padding: .3vh 1.5vh; border-radius: 999px; letter-spacing: .03em; }
+  #upnext img { width: 7.6vh; height: 7.6vh; border-radius: 8px; object-fit: cover; background: #0b0d11; flex: 0 0 auto; }
+
+  #main { flex: 1 1 auto; display: flex; align-items: center; gap: 5vw; min-height: 0; }
+  #cover { height: 62vh; aspect-ratio: 2/3; object-fit: cover; border-radius: 14px;
+    background: #0b0d11; box-shadow: 0 14px 44px rgba(0,0,0,.6); flex: 0 0 auto; }
+  #meta { min-width: 0; flex: 1 1 auto; }
+  #eyebrow { font: 800 2.6vh system-ui; letter-spacing: .2em; text-transform: uppercase; color: #7fe08a; margin-bottom: 2.6vh; }
+  #title { font: 800 6.8vh system-ui; line-height: 1.06; margin-bottom: 2vh;
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  #author { font: 600 4.2vh system-ui; color: #cfe; margin-bottom: 2.4vh; min-height: 4.2vh; }
+  #chapter { display: inline-block; font: 700 3vh system-ui; color: #0b120d; background: #7fe08a;
+    padding: .6vh 2vh; border-radius: 999px; letter-spacing: .04em; white-space: nowrap; flex: 0 0 auto; }
+  #chaptitle { font: 600 3.4vh system-ui; color: #cfe; overflow: hidden;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  #upnext .unchap { color: #cfe; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+  #prog { height: 10px; background: #26332c; border-radius: 5px; overflow: hidden; margin: 1.8vh 0 .9vh; }
+  #fill { height: 100%; width: 0; background: linear-gradient(90deg, #2c8f59, #5fe0a0); }
+  #times { display: flex; justify-content: space-between; font: 600 2.5vh system-ui; color: #9fb0c4; }
+
+  #ctrls { display: flex; align-items: center; justify-content: center; gap: 3vw; padding: 2.4vh 0 3.4vh; }
+  #ctrls button { border: 0; cursor: pointer; color: #e6e6e6; background: #1c2330; border: 1px solid #2a3a4a;
+    border-radius: 50%; width: 9vh; height: 9vh; display: flex; align-items: center; justify-content: center; }
+  #ctrls button svg { width: 4.4vh; height: 4.4vh; fill: currentColor; }
+  #ctrls .seek { font: 800 2.4vh system-ui; color: #cde; }
+  #ctrls #pp { width: 11vh; height: 11vh; background: #2c8f59; border-color: #5fe0a0; color: #06120b; }
+  #ctrls #pp svg { width: 5.4vh; height: 5.4vh; }
+
+  #ver { position: fixed; right: 1.4vw; bottom: 1vh; z-index: 2147483001; font: 600 1.3vh system-ui; color: #5aa987; opacity: .55; }
+
+  /* Broadcast: full screen over everything while a clip plays */
+  #bc { position: fixed; inset: 0; z-index: 2147483002; display: none; flex-direction: column; align-items: center;
+    justify-content: center; gap: 3vh; background: radial-gradient(circle at 50% 42%, #1b3326 0%, #0f1512 70%); }
+  #bc .ring { width: 30vh; height: 30vh; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    background: #2c8f59; box-shadow: 0 0 0 0 rgba(95,224,160,.55); animation: bcpulse 1.6s ease-out infinite; }
+  #bc .ring svg { width: 15vh; height: 15vh; }
+  #bclbl { font: 800 7vh system-ui; color: #e6e6e6; }
+  #bcfrom { font: 600 4.4vh system-ui; color: #7fe08a; min-height: 4.4vh; }
+  @keyframes bcpulse { 0% { box-shadow: 0 0 0 0 rgba(95,224,160,.55); } 100% { box-shadow: 0 0 0 7vh rgba(95,224,160,0); } }
 </style>
 </head>
 <body>
-  <div id="hbbar"><img src="icon.svg" alt=""><span>HydraBear</span></div>
-  <div id="hbver">v3 · up-next</div>
   <cast-media-player></cast-media-player>
-  <div id="hbnext">
-    <span class="lbl">Up Next</span>
-    <img id="hbnextimg" alt="">
-    <span class="t" id="hbnexttitle"></span>
+  <div id="card">
+    <div id="bar">
+      <div id="brand"><img src="icon.svg" alt=""><span>HydraBear</span></div>
+      <div id="upnext"><div class="un-txt"><div class="un-lbl">Up Next</div><div id="ntitle"></div><div id="nsub"></div></div><img id="nimg" alt=""></div>
+    </div>
+    <div id="main">
+      <img id="cover" alt="">
+      <div id="meta">
+        <div id="eyebrow">Now Playing</div>
+        <div id="title">Ready</div>
+        <div id="author"></div>
+        <div id="chaprow" style="display:none;align-items:center;gap:1.6vh;"><span id="chapter"></span><span id="chaptitle"></span></div>
+      </div>
+    </div>
+    <div id="prog"><div id="fill"></div></div>
+    <div id="times"><span id="cur">0:00</span><span id="dur">0:00</span></div>
+    <div id="ctrls">
+      <button id="prev" title="Previous"><svg viewBox="0 0 24 24"><path d="M7 6h2.2v12H7zM20 6v12L9.5 12z"/></svg></button>
+      <button id="back" class="seek" title="Back 10s">&minus;10</button>
+      <button id="pp" title="Play/Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
+      <button id="fwd" class="seek" title="Forward 10s">+10</button>
+      <button id="next" title="Next"><svg viewBox="0 0 24 24"><path d="M14.8 6H17v12h-2.2zM4 6l10.5 6L4 18z"/></svg></button>
+    </div>
   </div>
+  <div id="bc">
+    <div class="ring"><svg viewBox="0 0 24 24" fill="none" stroke="#06120b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 11a7 7 0 0 1-14 0M12 18v4"/></svg></div>
+    <div id="bclbl">Broadcast</div>
+    <div id="bcfrom"></div>
+  </div>
+  <div id="ver">v13</div>
   <script>
-    // ---- PUBLIC display name: change this (and <title> + #hbbar span) when the name is finalized. ----
     const NAME = "HydraBear";
-
     const ctx = cast.framework.CastReceiverContext.getInstance();
     const pm = ctx.getPlayerManager();
     const Cmd = cast.framework.messages.Command;
+    const $ = (id) => document.getElementById(id);
+    const escHtml = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    const chapLbl = (t) => { t = (t || "").trim(); return (!t || /^part\s*0*\d+$/i.test(t)) ? "" : t; }; // real chapter title, or '' for a generic "Part N"
+    const ICON_PLAY = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+    const ICON_PAUSE = '<svg viewBox="0 0 24 24"><path d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></svg>';
 
-    // Rich on-screen controls (next/prev/seek).
     pm.setSupportedMediaCommands(
       Cmd.ALL_BASIC_MEDIA | Cmd.QUEUE_NEXT | Cmd.QUEUE_PREV | Cmd.SEEK, true);
 
-    // Reliable RESUME: seek AFTER the media is ready (a currentTime in the LOAD breaks chaptered m4b).
     let resumeTo = 0;
     pm.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, (req) => {
       const cd = (req.media && req.media.customData) || {};
@@ -99,27 +143,161 @@
       if (resumeTo > 1) { try { pm.seek(resumeTo); } catch (e) {} resumeTo = 0; }
     });
 
-    // "Up Next" from the QUEUE -- PlayerDataBinder surfaces the next item's title/thumbnail. Fully guarded:
-    // if the fields aren't populated the strip just stays hidden; never affects playback.
+    const fmt = (s) => {
+      s = Math.max(0, Math.floor(s || 0));
+      const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+      return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0");
+    };
+    const mdOf = (item) => (item && item.media && item.media.metadata) || {};
+    const imgOf = (md) => (md.images && md.images[0] && md.images[0].url) || "";
+
+    function refreshMeta() {
+      try {
+        const qm = pm.getQueueManager && pm.getQueueManager();
+        if (!qm) return;
+        const items = qm.getItems() || [];
+        const idx = qm.getCurrentItemIndex();
+        const cur = mdOf(items[idx]);
+        $("title").textContent = cur.albumName || cur.title || "Playing";
+        const au = cur.artist || cur.albumArtist || "";
+        $("author").textContent = au;
+        const cimg = imgOf(cur); if (cimg) $("cover").src = cimg;
+        if (idx >= 0 && items.length > 0) {
+          $("chaprow").style.display = "flex";
+          $("chapter").textContent = "Part " + (idx + 1) + " of " + items.length;
+          const _ct = chapLbl(cur.title);
+          $("chaptitle").textContent = _ct; $("chaptitle").style.display = _ct ? "" : "none";
+        } else { $("chaprow").style.display = "none"; }
+        const nx = items[idx + 1];
+        if (nx) { const nmd = mdOf(nx);
+          $("ntitle").textContent = nmd.albumName || nmd.title || "Next part";     // BOOK title (albumName), like the web card
+          const nau = nmd.artist || nmd.albumArtist || "";
+          const _nct = chapLbl(nmd.title);
+          $("nsub").innerHTML = (nau ? escHtml(nau) : "") + '<span class="unpill">Part ' + (idx + 2) + ' of ' + items.length + '</span>' + (_nct ? ' <span class="unchap">' + escHtml(_nct) + '</span>' : '');
+          $("nimg").src = imgOf(nmd) || "icon.svg"; $("upnext").style.display = "flex"; }
+        else { $("upnext").style.display = "none"; }
+      } catch (e) {}
+    }
+
     try {
-      const playerData = new cast.framework.ui.PlayerData();
-      const binder = new cast.framework.ui.PlayerDataBinder(playerData);
-      const nextEl = document.getElementById("hbnext");
+      const pd = new cast.framework.ui.PlayerData();
+      const binder = new cast.framework.ui.PlayerDataBinder(pd);
       binder.addEventListener(cast.framework.ui.PlayerDataEventType.ANY_CHANGE, () => {
         try {
-          const nt = playerData.nextTitle;
-          if (nt) {
-            document.getElementById("hbnexttitle").textContent = nt;
-            document.getElementById("hbnextimg").src = playerData.nextThumbnailUrl || "icon.svg";
-            nextEl.style.display = "flex";
-          } else {
-            nextEl.style.display = "none";
-          }
+          const c = pd.currentTime || 0, d = pd.duration || 0;
+          $("cur").textContent = fmt(c); $("dur").textContent = fmt(d);
+          $("fill").style.width = d > 0 ? Math.min(100, (c / d) * 100) + "%" : "0";
+          const paused = pd.state === cast.framework.ui.State.PAUSED;
+          $("pp").innerHTML = paused ? ICON_PLAY : ICON_PAUSE;
+          $("eyebrow").textContent = paused ? "Paused" : "Now Playing";
+          refreshMeta();
         } catch (e) {}
       });
     } catch (e) {}
+    pm.addEventListener(cast.framework.events.EventType.PLAYER_LOAD_COMPLETE, refreshMeta);
 
-    ctx.start(new cast.framework.CastReceiverOptions());
+    const curTime = () => { try { return pm.getCurrentTimeSec(); } catch (e) { return 0; } };
+    $("pp").onclick = () => { try { (pm.getPlayerState() === cast.framework.messages.PlayerState.PAUSED) ? pm.play() : pm.pause(); } catch (e) {} };
+    $("back").onclick = () => { try { pm.seek(Math.max(0, curTime() - 10)); } catch (e) {} };
+    $("fwd").onclick = () => { try { pm.seek(curTime() + 10); } catch (e) {} };
+    const jump = (n) => {
+      try {
+        const qm = pm.getQueueManager();
+        const items = qm.getItems() || [];
+        const target = items[qm.getCurrentItemIndex() + n];
+        if (!target) return;
+        const req = new cast.framework.messages.QueueUpdateRequestData();
+        req.currentItemId = target.itemId;
+        (pm.sendLocalMediaRequest || pm.load).call(pm, req);
+      } catch (e) {}
+    };
+    $("prev").onclick = () => jump(-1);
+    $("next").onclick = () => jump(1);
+
+    // ---- BROADCAST (v12) ----------------------------------------------------------------------------------------
+    // HydraBear sends a short recorded clip over its own channel, in pieces: the device fetches nothing, and the clip
+    // lives only in memory here, dropped as soon as it has played. It plays OVER this player: a book that is playing
+    // pauses, a short chime, the clip, then the book carries on. Launched just for the clip -> closes after
+    // (after:"close"); HydraBear puts back whatever else was playing itself (after:"stay").
+    //   from HydraBear: {type:"CLIP_BEGIN", id, kind:"audio", mime, bytes, parts, from, chime, after}
+    //                   {type:"CLIP_PART", id, n, data}            n = 0..parts-1, data = base64
+    //   back to it:     {type:"CLIP_READY", id, ms} -> "CLIP_PLAYING" -> "CLIP_DONE", or {type:"CLIP_ERROR", id, reason}
+    // kind "video" is reserved for later (a <video> in the same overlay); only audio plays today.
+    const BC_NS = "urn:x-cast:com.hydrabear.broadcast";
+    let bc = null, bcTimer = 0;
+    const bcSay = (sender, m) => { try { ctx.sendCustomMessage(BC_NS, sender, m); } catch (e) {} };
+    const b64bytes = (s) => { const bin = atob(s || ""); const u = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+    function chime() {
+      return new Promise((res) => {
+        try {
+          const ac = new (window.AudioContext || window.webkitAudioContext)();
+          const t = ac.currentTime + 0.05;
+          [[660, 0], [990, 0.22]].forEach(([f, d]) => {
+            const o = ac.createOscillator(), g = ac.createGain();
+            o.type = "sine"; o.frequency.value = f;
+            g.gain.setValueAtTime(0.0001, t + d);
+            g.gain.exponentialRampToValueAtTime(0.35, t + d + 0.03);
+            g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.45);
+            o.connect(g); g.connect(ac.destination); o.start(t + d); o.stop(t + d + 0.5);
+          });
+          setTimeout(() => { try { ac.close(); } catch (e) {} res(); }, 900);
+        } catch (e) { res(); }
+      });
+    }
+    async function bcPlay(c) {
+      const url = URL.createObjectURL(new Blob(c.parts, { type: c.mime }));
+      c.parts = null;
+      let resume = false, done = false;
+      try { resume = pm.getPlayerState() === cast.framework.messages.PlayerState.PLAYING; if (resume) pm.pause(); } catch (e) {}
+      $("bcfrom").textContent = c.from ? "from " + c.from : "";
+      $("bc").style.display = "flex";
+      const finish = (err) => {
+        if (done) return; done = true;
+        try { URL.revokeObjectURL(url); } catch (e) {}
+        $("bc").style.display = "none";
+        bcSay(c.sender, err ? { type: "CLIP_ERROR", id: c.id, reason: err } : { type: "CLIP_DONE", id: c.id });
+        if (resume) { try { pm.play(); } catch (e) {} }
+        else if (c.after === "close") { setTimeout(() => { try { ctx.stop(); } catch (e) {} }, 500); }
+      };
+      if (c.chime) await chime();
+      const a = new Audio();
+      a.onended = () => finish("");
+      a.onerror = () => finish("this device could not play it (" + c.mime + ", error " + (a.error ? a.error.code : "?") + ")");
+      a.src = url;
+      try { await a.play(); bcSay(c.sender, { type: "CLIP_PLAYING", id: c.id }); }
+      catch (e) { finish("this device would not start it: " + e); }
+    }
+    ctx.addCustomMessageListener(BC_NS, (ev) => {
+      const m = ev.data || {}, sender = ev.senderId;
+      if (m.type === "CLIP_BEGIN") {
+        const n = Math.max(0, Math.min(400, m.parts | 0));
+        bc = { id: m.id, mime: m.mime || "audio/webm", parts: new Array(n), got: 0, from: m.from || "",
+          chime: m.chime !== false, after: m.after || "close", sender, t0: Date.now() };
+        clearTimeout(bcTimer);
+        bcTimer = setTimeout(() => {
+          if (bc && bc.got < bc.parts.length) {
+            bcSay(bc.sender, { type: "CLIP_ERROR", id: bc.id, reason: "only " + bc.got + " of " + bc.parts.length + " pieces arrived" });
+            bc = null;
+          }
+        }, 20000);
+        return;
+      }
+      if (m.type === "CLIP_PART" && bc && m.id === bc.id && m.n >= 0 && m.n < bc.parts.length && !bc.parts[m.n]) {
+        bc.parts[m.n] = b64bytes(m.data);
+        bc.got++;
+        if (bc.got === bc.parts.length) {
+          clearTimeout(bcTimer);
+          const c = bc; bc = null;
+          bcSay(c.sender, { type: "CLIP_READY", id: c.id, ms: Date.now() - c.t0 });
+          bcPlay(c);
+        }
+      }
+    });
+
+    const opts = new cast.framework.CastReceiverOptions();
+    opts.customNamespaces = { [BC_NS]: cast.framework.system.MessageType.JSON };
+    ctx.start(opts);
   </script>
 </body>
 </html>
