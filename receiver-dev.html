@@ -22,6 +22,9 @@
   v14/v15: PROBES HydraBear can ask for (PROBE run:viz|sound on the broadcast channel, dev/VizProbe.java): loads
   probe-<run>.js from this folder only then, measures, and puts the screen back.
 
+  v16: MUSIC -- a song (customData.hbKind:"music", pos/of) gets square art, song title, artist, album, "Track N of M"
+  (the music trial, dev/MusicTrial.java); books keep their layout.
+
   DEPLOY: bash dev/deploy_receiver.sh "message" (pushes to the public Pages repo + waits until it's live). Every device
   loads this page fresh, so a deploy is LIVE everywhere. Version badge (bottom-right) confirms the build.
 ============================================================================= -->
@@ -64,6 +67,12 @@
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   #upnext .unchap { color: #cfe; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
+  /* Music (an item HydraBear marks customData.hbKind:"music"): square art, song title, artist, album, Track N of M */
+  #album { display: none; font: 600 3.4vh system-ui; color: #9fb0c4; margin: -1vh 0 2.4vh;
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  body.music #cover { height: 58vh; aspect-ratio: 1/1; }
+  body.music #album { display: block; }
+
   #prog { height: 10px; background: #26332c; border-radius: 5px; overflow: hidden; margin: 1.8vh 0 .9vh; }
   #fill { height: 100%; width: 0; background: linear-gradient(90deg, #2c8f59, #5fe0a0); }
   #times { display: flex; justify-content: space-between; font: 600 2.5vh system-ui; color: #9fb0c4; }
@@ -102,6 +111,7 @@
         <div id="eyebrow">Now Playing</div>
         <div id="title">Ready</div>
         <div id="author"></div>
+        <div id="album"></div>
         <div id="chaprow" style="display:none;align-items:center;gap:1.6vh;"><span id="chapter"></span><span id="chaptitle"></span></div>
       </div>
     </div>
@@ -120,7 +130,7 @@
     <div id="bclbl">Broadcast</div>
     <div id="bcfrom"></div>
   </div>
-  <div id="ver">v15</div>
+  <div id="ver">v16</div>
   <script>
     const NAME = "HydraBear";
     const ctx = cast.framework.CastReceiverContext.getInstance();
@@ -154,12 +164,36 @@
     const mdOf = (item) => (item && item.media && item.media.metadata) || {};
     const imgOf = (md) => (md.images && md.images[0] && md.images[0].url) || "";
 
+    // A song (HydraBear marks it customData.hbKind:"music", with pos/of = its place in the WHOLE queue, which can be
+    // longer than what is loaded here) gets the music layout; anything else is a book, laid out as before.
+    const cdOf = (item) => (item && item.media && item.media.customData) || {};
+    function refreshMusic(items, idx) {
+      const cur = mdOf(items[idx]), cd = cdOf(items[idx]);
+      const pos = Number(cd.pos) || idx + 1, of = Number(cd.of) || items.length;
+      $("title").textContent = cur.title || "Playing";
+      $("author").textContent = cur.artist || cur.albumArtist || "";
+      $("album").textContent = cur.albumName || "";
+      const cimg = imgOf(cur); if (cimg) $("cover").src = cimg;
+      $("chaprow").style.display = "flex";
+      $("chapter").textContent = "Track " + pos + " of " + of;
+      $("chaptitle").style.display = "none";
+      const nx = items[idx + 1];
+      if (nx) { const nmd = mdOf(nx);
+        $("ntitle").textContent = nmd.title || "Next track";
+        $("nsub").innerHTML = escHtml(nmd.artist || nmd.albumArtist || "");
+        $("nimg").src = imgOf(nmd) || "icon.svg"; $("upnext").style.display = "flex"; }
+      else { $("upnext").style.display = "none"; }
+    }
+
     function refreshMeta() {
       try {
         const qm = pm.getQueueManager && pm.getQueueManager();
         if (!qm) return;
         const items = qm.getItems() || [];
         const idx = qm.getCurrentItemIndex();
+        const music = cdOf(items[idx]).hbKind === "music";
+        document.body.classList.toggle("music", music);
+        if (music) { refreshMusic(items, idx); return; }
         const cur = mdOf(items[idx]);
         $("title").textContent = cur.albumName || cur.title || "Playing";
         const au = cur.artist || cur.albumArtist || "";
