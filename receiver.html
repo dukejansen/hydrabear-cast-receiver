@@ -32,8 +32,9 @@
        clears them), and a late answer to the first tap doesn't override the second.
   v22: VIZ_MODE mode "song" = a new visualizer each song (picked here at random; an edge tap picks another for the
        song). Anything that isn't music (a book) turns the visualizer off.
-  v23: a song the display can't load (an error before it ever started) plays from its spare address
-       (customData.alt, Plex's transcode) instead of being skipped: once per song.
+  v23: a song the display can't load (an error before it ever started) plays from its spare address -- Plex's
+       transcode: customData.alt is the address, or 1 = fill in the template (altT, carried by the first song of
+       each batch, {rk} = the song's key) -- instead of being skipped: once per song.
   v18: a tap on the full-screen visualizer shows the card for 10 s; a tap on the art square goes back.
   v17: STARS (tap to rate the song: RATE -> HydraBear saves it as the listener -> RATED) and the VISUALIZER: the
   app's own 2D visualizers (viz2d.js, generated) in the art square or full screen, drawn from a sound timeline
@@ -230,8 +231,11 @@
         const copy = new cast.framework.messages.QueueItem();
         copy.autoplay = true; copy.preloadTime = it.preloadTime;
         copy.media = Object.assign(new cast.framework.messages.MediaInformation(), it.media);
-        copy.media.contentId = cd.alt; copy.media.contentUrl = cd.alt; copy.media.contentType = "audio/mpeg";
-        copy.media.customData = Object.assign({}, cd, { alt: undefined, spare: true });
+        const tpl = items.map((x) => cdOf(x).altT).filter(Boolean).pop();
+        const spare = typeof cd.alt === "string" ? cd.alt : tpl && cd.hbKey ? tpl.split("{rk}").join(String(cd.hbKey)) : "";
+        if (!spare) { tell("none", key, "no spare address"); return; }
+        copy.media.contentId = spare; copy.media.contentUrl = spare; copy.media.contentType = "audio/mpeg";
+        copy.media.customData = Object.assign({}, cd, { alt: undefined, spare: true }); // altT stays: later songs need it
         const next = items[bad + 1];
         qm.insertItems([copy], next ? next.itemId : undefined);
         const now = qm.getItems() || [];
