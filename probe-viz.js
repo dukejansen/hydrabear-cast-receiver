@@ -11,7 +11,7 @@
 // Everything is silent (the test sound goes to a zero-gain node). Each result goes back as it finishes:
 //   {type:"PROBE_STEP", id, step, at, ...}, then {type:"PROBE_DONE", id, ms}.
 // Never put anything secret in this file: it is public (GitHub Pages).
-window.hbVizProbe = async function (say, opts) {
+window.hbVizProbe = (window.hbProbe = window.hbProbe || {}).viz = async function (say, opts) {
   const id = opts.id;
   const secs = Math.max(3, Math.min(15, Number(opts.secs) || 8));
   const base = opts.base;

@@ -19,8 +19,8 @@
   v12: BROADCAST -- HydraBear sends a short recorded clip over its own channel and it plays here, over whatever
   this player is playing (see the BROADCAST block in the script).
 
-  v14: a VISUALIZER PROBE HydraBear can ask for (PROBE on the broadcast channel, dev/VizProbe.java): loads
-  probe-viz.js from this folder only then, measures, and puts the screen back.
+  v14/v15: PROBES HydraBear can ask for (PROBE run:viz|sound on the broadcast channel, dev/VizProbe.java): loads
+  probe-<run>.js from this folder only then, measures, and puts the screen back.
 
   DEPLOY: bash dev/deploy_receiver.sh "message" (pushes to the public Pages repo + waits until it's live). Every device
   loads this page fresh, so a deploy is LIVE everywhere. Version badge (bottom-right) confirms the build.
@@ -120,7 +120,7 @@
     <div id="bclbl">Broadcast</div>
     <div id="bcfrom"></div>
   </div>
-  <div id="ver">v14</div>
+  <div id="ver">v15</div>
   <script>
     const NAME = "HydraBear";
     const ctx = cast.framework.CastReceiverContext.getInstance();
@@ -286,21 +286,28 @@
         }, 20000);
         return;
       }
-      if (m.type === "PROBE" && m.run === "viz") {
-        // A test HydraBear can ask for (dev/VizProbe.java): can this device draw the web app's visualizers? The test
-        // script is loaded only now, from this same folder; the screen goes back to normal when it's done.
+      if (m.type === "PROBE" && /^[a-z]{2,12}$/.test(m.run || "")) {
+        // A test HydraBear can ask for (dev/VizProbe.java --run viz|sound): probe-<run>.js is loaded only now, from
+        // this same folder, runs, reports on this channel, and puts the screen back. viz: can this device draw the
+        // web app's visualizers? sound: can visuals follow the music here?
+        const run = m.run;
         const v = String(m.v || "").replace(/[^a-z0-9]/gi, "").slice(0, 16);
         const base = location.href.split("?")[0].replace(/[^/]*$/, "");
         const pid = String(m.id || "probe").replace(/[^a-z0-9-]/gi, "").slice(0, 40);
         const say = (msg) => bcSay(sender, msg);
-        const go = () => window.hbVizProbe(say, { id: pid, secs: m.secs, base })
-          .catch((e) => say({ type: "PROBE_ERROR", id: pid, reason: String(e) }))
-          .then(() => { if (m.after === "close") setTimeout(() => { try { ctx.stop(); } catch (e) {} }, 500); });
-        if (window.hbVizProbe) { go(); return; }
+        const fn = () => (window.hbProbe && window.hbProbe[run]) || null;
+        const go = () => {
+          const f = fn();
+          if (!f) { say({ type: "PROBE_ERROR", id: pid, reason: "no test called " + run }); return; }
+          Promise.resolve().then(() => f(say, Object.assign({}, m, { id: pid, base })))
+            .catch((e) => say({ type: "PROBE_ERROR", id: pid, reason: String(e) }))
+            .then(() => { if (m.after === "close") setTimeout(() => { try { ctx.stop(); } catch (e) {} }, 500); });
+        };
+        if (fn()) { go(); return; }
         const s = document.createElement("script");
-        s.src = base + "probe-viz.js" + (v ? "?v=" + v : "");
+        s.src = base + "probe-" + run + ".js" + (v ? "?v=" + v : "");
         s.onload = go;
-        s.onerror = () => say({ type: "PROBE_ERROR", id: pid, reason: "probe-viz.js didn't load" });
+        s.onerror = () => say({ type: "PROBE_ERROR", id: pid, reason: "probe-" + run + ".js didn't load" });
         document.head.appendChild(s);
         return;
       }
