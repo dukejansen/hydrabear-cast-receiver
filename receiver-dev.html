@@ -32,6 +32,8 @@
        clears them), and a late answer to the first tap doesn't override the second.
   v22: VIZ_MODE mode "song" = a new visualizer each song (picked here at random; an edge tap picks another for the
        song). Anything that isn't music (a book) turns the visualizer off.
+  v23: a song the display can't load (an error before it ever started) plays from its spare address
+       (customData.alt, Plex's transcode) instead of being skipped: once per song.
   v18: a tap on the full-screen visualizer shows the card for 10 s; a tap on the art square goes back.
   v17: STARS (tap to rate the song: RATE -> HydraBear saves it as the listener -> RATED) and the VISUALIZER: the
   app's own 2D visualizers (viz2d.js, generated) in the art square or full screen, drawn from a sound timeline
@@ -167,7 +169,7 @@
   </div>
   <div id="vzinfo"><span id="vzt"></span><small id="vza"></small><em>Tap for controls - tap an edge for another visualizer</em></div>
   <div id="vzname"></div>
-  <div id="ver">v22</div>
+  <div id="ver">v23</div>
   <script>
     const NAME = "HydraBear";
     const ctx = cast.framework.CastReceiverContext.getInstance();
@@ -196,6 +198,42 @@
     });
     pm.addEventListener(cast.framework.events.EventType.PLAYER_LOAD_COMPLETE, () => {
       if (resumeTo > 1) { try { pm.seek(resumeTo); } catch (e) {} resumeTo = 0; }
+      const it = curItem(); if (it) loadedIds.add(it.itemId);
+    });
+
+    // v23: A SONG THAT WON'T LOAD. The display reports an error and goes on to the next song by itself; a song
+    // HydraBear gave a spare address (customData.alt: Plex's transcode, for a file this display may refuse -- a
+    // format or sample rate it can't decode) is put back in its place from the spare and played instead. Only for a
+    // load that failed (the song never started), once per song.
+    const loadedIds = new Set();   // queue items that did load
+    const spareTried = new Set();  // song keys already given their spare
+    function curItem() { try { const qm = pm.getQueueManager(); return (qm.getItems() || [])[qm.getCurrentItemIndex()] || null; } catch (e) { return null; } }
+    pm.addEventListener(cast.framework.events.EventType.ERROR, () => {
+      try {
+        const qm = pm.getQueueManager(); const items = qm.getItems() || []; const ci = qm.getCurrentItemIndex();
+        // the failed song: the current one if it never loaded, else (the display already moved on) the one before
+        let bad = -1;
+        for (const i of [ci, ci - 1]) { const it = items[i]; if (it && !loadedIds.has(it.itemId) && cdOf(it).alt) { bad = i; break; } }
+        if (bad < 0) return;
+        const it = items[bad], cd = cdOf(it), key = String(cd.hbKey || it.itemId);
+        if (spareTried.has(key)) return;
+        spareTried.add(key);
+        const copy = new cast.framework.messages.QueueItem();
+        copy.autoplay = true; copy.preloadTime = it.preloadTime;
+        copy.media = Object.assign(new cast.framework.messages.MediaInformation(), it.media);
+        copy.media.contentId = cd.alt; copy.media.contentUrl = cd.alt; copy.media.contentType = "audio/mpeg";
+        copy.media.customData = Object.assign({}, cd, { alt: undefined, spare: true });
+        const next = items[bad + 1];
+        qm.insertItems([copy], next ? next.itemId : undefined);
+        const now = qm.getItems() || [];
+        const added = now.find((x) => x.itemId !== it.itemId && cdOf(x).spare && String(cdOf(x).hbKey || "") === String(cd.hbKey || ""));
+        qm.removeItems([it.itemId]);
+        if (added) {
+          const req = new cast.framework.messages.QueueUpdateRequestData();
+          req.currentItemId = added.itemId;
+          pm.sendLocalMediaRequest(req);
+        }
+      } catch (e) {}
     });
 
     const fmt = (s) => {
