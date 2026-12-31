@@ -26,6 +26,8 @@
   (the music trial, dev/MusicTrial.java); books keep their layout.
 
   v19: tap the left or right edge of the full-screen visualizer for the previous / next one.
+  v20: a start position (customData.startPosition) is honoured on that item's FIRST load only, so Previous or a jump
+       back into a song HydraBear started part-way plays it from the top.
   v18: a tap on the full-screen visualizer shows the card for 10 s; a tap on the art square goes back.
   v17: STARS (tap to rate the song: RATE -> HydraBear saves it as the listener -> RATED) and the VISUALIZER: the
   app's own 2D visualizers (viz2d.js, generated) in the art square or full screen, drawn from a sound timeline
@@ -161,7 +163,7 @@
   </div>
   <div id="vzinfo"><span id="vzt"></span><small id="vza"></small><em>Tap for controls - tap an edge for another visualizer</em></div>
   <div id="vzname"></div>
-  <div id="ver">v19</div>
+  <div id="ver">v20</div>
   <script>
     const NAME = "HydraBear";
     const ctx = cast.framework.CastReceiverContext.getInstance();
@@ -177,9 +179,14 @@
       Cmd.ALL_BASIC_MEDIA | Cmd.QUEUE_NEXT | Cmd.QUEUE_PREV | Cmd.SEEK, true);
 
     let resumeTo = 0;
+    const startedPartWay = new Set(); // contentId|startPosition: a start position is for the item's first load only
     pm.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, (req) => {
       const cd = (req.media && req.media.customData) || {};
       resumeTo = Number(cd.startPosition || req.currentTime || 0) || 0;
+      if (cd.startPosition) {
+        const key = (req.media.contentId || '') + '|' + cd.startPosition;
+        if (startedPartWay.has(key)) resumeTo = 0; else startedPartWay.add(key);
+      }
       req.currentTime = 0;
       return req;
     });
