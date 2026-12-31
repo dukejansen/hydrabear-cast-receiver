@@ -208,15 +208,18 @@
     const loadedIds = new Set();   // queue items that did load
     const spareTried = new Set();  // song keys already given their spare
     function curItem() { try { const qm = pm.getQueueManager(); return (qm.getItems() || [])[qm.getCurrentItemIndex()] || null; } catch (e) { return null; } }
-    pm.addEventListener(cast.framework.events.EventType.ERROR, () => {
+    // Each error is reported to the senders on our channel: {type:"SONG_ERROR", key, did, why}.
+    pm.addEventListener(cast.framework.events.EventType.ERROR, (ev) => {
+      const tell = (did, key, why) => vzSay({ type: "SONG_ERROR", v: $("ver").textContent, did, key: key || "",
+        code: ev && (ev.detailedErrorCode || ev.reason) || "", why: why || "" });
       try {
         const qm = pm.getQueueManager(); const items = qm.getItems() || []; const ci = qm.getCurrentItemIndex();
         // the failed song: the current one if it never loaded, else (the display already moved on) the one before
         let bad = -1;
         for (const i of [ci, ci - 1]) { const it = items[i]; if (it && !loadedIds.has(it.itemId) && cdOf(it).alt) { bad = i; break; } }
-        if (bad < 0) return;
+        if (bad < 0) { tell("none", "", "no unloaded song with a spare at " + ci + " of " + items.length); return; }
         const it = items[bad], cd = cdOf(it), key = String(cd.hbKey || it.itemId);
-        if (spareTried.has(key)) return;
+        if (spareTried.has(key)) { tell("none", key, "its spare failed too"); return; }
         spareTried.add(key);
         const copy = new cast.framework.messages.QueueItem();
         copy.autoplay = true; copy.preloadTime = it.preloadTime;
@@ -232,8 +235,9 @@
           const req = new cast.framework.messages.QueueUpdateRequestData();
           req.currentItemId = added.itemId;
           pm.sendLocalMediaRequest(req);
-        }
-      } catch (e) {}
+          tell("spare", key);
+        } else tell("none", key, "the spare didn't go in");
+      } catch (e) { tell("none", "", String(e && e.message || e).slice(0, 160)); }
     });
 
     const fmt = (s) => {
