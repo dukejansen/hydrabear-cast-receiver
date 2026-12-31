@@ -208,6 +208,7 @@
     // load that failed (the song never started), once per song.
     const loadedIds = new Set();   // queue items that did load
     const spareTried = new Set();  // song keys already given their spare
+    let spareNow = null;           // the one just switched: {itemId, url, at}
     function curItem() { try { const qm = pm.getQueueManager(); return (qm.getItems() || [])[qm.getCurrentItemIndex()] || null; } catch (e) { return null; } }
     // TEMP diagnostic: which player events fire around a failed song
     pm.addEventListener(cast.framework.events.EventType.ALL, (ev) => {
@@ -220,33 +221,34 @@
       const tell = (did, key, why) => vzSay({ type: "SONG_ERROR", v: $("ver").textContent, did, key: key || "",
         code: ev && (ev.detailedErrorCode || ev.reason) || "", why: why || "" });
       try {
-        const qm = pm.getQueueManager(); const items = qm.getItems() || []; const ci = qm.getCurrentItemIndex();
-        // the failed song: the current one if it never loaded, else (the display already moved on) the one before
-        let bad = -1;
-        for (const i of [ci, ci - 1]) { const it = items[i]; if (it && !loadedIds.has(it.itemId) && cdOf(it).alt) { bad = i; break; } }
-        if (bad < 0) { tell("none", "", "no unloaded song with a spare at " + ci + " of " + items.length); return; }
-        const it = items[bad], cd = cdOf(it), key = String(cd.hbKey || it.itemId);
+        const qm = pm.getQueueManager(); const items = qm.getItems() || [];
+        const it = items[qm.getCurrentItemIndex()]; // the error comes while the failing song is still the current one
+        if (!it) return;
+        const cd = cdOf(it), key = String(cd.hbKey || it.itemId);
+        if (spareNow && Date.now() - spareNow.at < 4000) { // just switched one: a follow-on error, unless the spare failed
+          if (it.itemId === spareNow.itemId && it.media && it.media.contentId === spareNow.url) tell("none", key, "its spare failed too");
+          return;
+        }
+        if (loadedIds.has(it.itemId) || !cd.alt) return;  // it had started (a later error), or it has no spare: skipped
         if (spareTried.has(key)) { tell("none", key, "its spare failed too"); return; }
-        spareTried.add(key);
-        const copy = new cast.framework.messages.QueueItem();
-        copy.autoplay = true; copy.preloadTime = it.preloadTime;
-        copy.media = Object.assign(new cast.framework.messages.MediaInformation(), it.media);
         const tpl = items.map((x) => cdOf(x).altT).filter(Boolean).pop();
         const spare = typeof cd.alt === "string" ? cd.alt : tpl && cd.hbKey ? tpl.split("{rk}").join(String(cd.hbKey)) : "";
         if (!spare) { tell("none", key, "no spare address"); return; }
-        copy.media.contentId = spare; copy.media.contentUrl = spare; copy.media.contentType = "audio/mpeg";
-        copy.media.customData = Object.assign({}, cd, { alt: undefined, spare: true }); // altT stays: later songs need it
-        const next = items[bad + 1];
-        qm.insertItems([copy], next ? next.itemId : undefined);
-        const now = qm.getItems() || [];
-        const added = now.find((x) => x.itemId !== it.itemId && cdOf(x).spare && String(cdOf(x).hbKey || "") === String(cd.hbKey || ""));
-        qm.removeItems([it.itemId]);
-        if (added) {
-          const req = new cast.framework.messages.QueueUpdateRequestData();
-          req.currentItemId = added.itemId;
-          pm.sendLocalMediaRequest(req);
-          tell("spare", key);
-        } else tell("none", key, "the spare didn't go in");
+        spareTried.add(key);
+        spareNow = { itemId: it.itemId, url: spare, at: Date.now() };
+        // the same queue item (same id: HydraBear's tracking is undisturbed), from the spare; then back to it once
+        // the display has finished moving on
+        it.media.contentId = spare; it.media.contentUrl = spare; it.media.contentType = "audio/mpeg";
+        it.media.customData = Object.assign({}, cd, { alt: undefined, spare: true }); // altT stays: later songs need it
+        qm.updateItems([it]);
+        setTimeout(() => {
+          try {
+            const req = new cast.framework.messages.QueueUpdateRequestData();
+            req.currentItemId = it.itemId;
+            pm.sendLocalMediaRequest(req);
+            tell("spare", key);
+          } catch (e) { tell("none", key, String(e && e.message || e).slice(0, 160)); }
+        }, 300);
       } catch (e) { tell("none", "", String(e && e.message || e).slice(0, 160)); }
     });
 
