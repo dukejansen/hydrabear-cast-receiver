@@ -25,6 +25,7 @@
   v16: MUSIC -- a song (customData.hbKind:"music", pos/of) gets square art, song title, artist, album, "Track N of M"
   (the music trial, dev/MusicTrial.java); books keep their layout.
 
+  v19: tap the left or right edge of the full-screen visualizer for the previous / next one.
   v18: a tap on the full-screen visualizer shows the card for 10 s; a tap on the art square goes back.
   v17: STARS (tap to rate the song: RATE -> HydraBear saves it as the listener -> RATED) and the VISUALIZER: the
   app's own 2D visualizers (viz2d.js, generated) in the art square or full screen, drawn from a sound timeline
@@ -86,6 +87,10 @@
   #vzinfo { display: none; position: fixed; left: 4vw; bottom: 4vh; z-index: 2147483001; max-width: 80vw;
     font: 700 4vh system-ui; color: #e6e6e6; text-shadow: 0 2px 10px #000; }
   #vzinfo small { display: block; font: 600 3vh system-ui; color: #cfe; margin-top: .6vh; }
+  #vzname { display: none; position: fixed; top: 4vh; left: 0; right: 0; text-align: center; z-index: 2147483002;
+    font: 700 4.6vh system-ui; color: #e6e6e6; text-shadow: 0 2px 12px #000; opacity: 0; transition: opacity .4s; pointer-events: none; }
+  body.vzfull #vzname { display: block; }
+  #vzname.show { opacity: 1; }
   #vzinfo em { display: block; font: 600 2.2vh system-ui; font-style: normal; color: #8fa39a; margin-top: 1.2vh; opacity: .8; }
   body.vzfull #vzinfo { display: block; }
 
@@ -154,8 +159,9 @@
     <div id="bclbl">Broadcast</div>
     <div id="bcfrom"></div>
   </div>
-  <div id="vzinfo"><span id="vzt"></span><small id="vza"></small><em>Tap for controls</em></div>
-  <div id="ver">v18</div>
+  <div id="vzinfo"><span id="vzt"></span><small id="vza"></small><em>Tap for controls - tap an edge for another visualizer</em></div>
+  <div id="vzname"></div>
+  <div id="ver">v19</div>
   <script>
     const NAME = "HydraBear";
     const ctx = cast.framework.CastReceiverContext.getInstance();
@@ -400,11 +406,36 @@
       if (ms > 0) vz.peekTimer = setTimeout(() => { vz.peekUntil = 0; vzApply(); }, ms);
       vzApply();
     }
+    // v19: on the full-screen visualizer, the left fifth goes to the previous visualizer and the right fifth to the next
+    // (its name shows for a moment; HydraBear hears VIZ_CHOSEN); in the art square, a tap makes it full screen.
+    function vzStep(dir) {
+      const list = vz.lib.NPV_VIZ.filter((v) => v.id !== "scope"); // the oscilloscope needs the waveform, not bands
+      let i = list.findIndex((v) => v.id === vz.mode);
+      i = i < 0 ? 0 : (i + dir + list.length) % list.length;
+      vz.mode = list[i].id;
+      const n = $("vzname");
+      n.textContent = list[i].name;
+      n.classList.add("show");
+      clearTimeout(vz.nameTimer);
+      vz.nameTimer = setTimeout(() => n.classList.remove("show"), 1600);
+      vzApply();
+      vzSay({ type: "VIZ_CHOSEN", mode: vz.mode, full: vz.full });
+    }
     document.addEventListener("pointerdown", (e) => {
-      if (vz.mode === "off" || !vz.full) return;
+      if (vz.mode === "off" || !vz.lib) return;
+      const inArt = !!(e.target && e.target.closest && e.target.closest("#coverbox"));
+      if (!vz.full) {
+        if (inArt) { e.preventDefault(); e.stopPropagation(); vz.shownAt = Date.now(); vz.full = true; vzPeek(0); vzSay({ type: "VIZ_CHOSEN", mode: vz.mode, full: true }); }
+        return;
+      }
       const peeking = Date.now() < vz.peekUntil;
-      if (!peeking) { e.preventDefault(); e.stopPropagation(); vz.shownAt = Date.now(); vzPeek(10000); return; } // only shows the card
-      if (e.target && e.target.closest && e.target.closest("#coverbox")) { vzPeek(0); return; }
+      if (!peeking) {
+        e.preventDefault(); e.stopPropagation(); vz.shownAt = Date.now();
+        const x = e.clientX / (window.innerWidth || 1);
+        if (x < 0.2) vzStep(-1); else if (x > 0.8) vzStep(1); else vzPeek(10000); // the middle only shows the card
+        return;
+      }
+      if (inArt) { vzPeek(0); return; }
       vzPeek(10000);
     }, true);
     // ...and the click that ends that first tap must not land on whatever button the card puts under the finger
